@@ -1,0 +1,56 @@
+@echo on
+@call :GET_CURRENT_DATE
+
+@for /f "tokens=1" %%A in (VERSION) do @(
+    @set "VERSION=%%~A"
+)
+@echo VER: %VERSION%
+
+
+@for /d %%D in ("%~dp0.") do set "PRJNAME=%%~nxD"
+
+:: @echo CURRENT_DIRNAME: %CURRENT_DIRNAME%
+::goto :EOF
+
+:: -----------------------------------------------
+::@SET PRJNAME=bbi2-atlas
+@SET BACKUPDIR=..\%PRJNAME%-backups
+@SET BACKUPNAME=%PRJNAME%-%VERSION%-%DT%
+
+:: -----------------------------------------------
+
+@SET tmpdir=..\%PRJNAME%-%VERSION%-%DT%
+@rd /s /q %tmpdir% 2>NUL
+@mkdir %tmpdir% >NUL
+
+xcopy /S /Y /V /H /Q * %tmpdir%\*
+@if "%ERRORLEVEL%" NEQ "0" (
+    @echo ERROR: can't copy to %target%
+    @pause
+    @goto :EOF
+)
+
+::@rd /s /q %tmpdir%\cmake-build-debug 2>NUL
+
+:: -----------------------------------------------
+
+@mkdir %BACKUPDIR% 2>NUL
+7z a -x!*.o %BACKUPDIR%\%BACKUPNAME%.7z %tmpdir% 
+@if "%ERRORLEVEL%" NEQ "0" (
+    @echo ERROR: Can't pack %tmpdir% to %BACKUPDIR%\%BACKUPNAME%.7z
+)
+@rd /s /q %tmpdir% 2>NUL
+
+:: -----------------------------------------------
+@rem pause
+@goto :EOF
+
+:: -----------------------------------------------
+:GET_CURRENT_DATE
+@set dt=%date: =0%
+@set dt=%dt:~6,4%%dt:~3,2%%dt:~0,2%
+@set tm=%time: =0%
+@set tm=%tm:~0,2%%tm:~3,2%%tm:~6,2%
+@set DT=%dt%-%tm%
+@echo Date/Time stamp: %DT%
+@exit /b 0
