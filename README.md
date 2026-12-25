@@ -4,6 +4,10 @@ A bare-metal AVR C firmware for **ATmega128** driving a 51-LED mini Christmas tr
 
 ---
 
+![Xmas Tree Lights Screenshot](tree-lights-01.png)
+
+---
+
 ## Hardware Architecture
 
 - **MCU:** Microchip ATmega128 (Internal RC Oscillator @ 8 MHz)
@@ -47,10 +51,17 @@ To ensure glitch-free 244 Hz software PWM across all 51 channels and to free up 
 
 ```text
 atmega128-tree-lights/
-├── firmware/
+├── src/
 │   └── main.c              # Non-blocking ATmega128 C firmware (AVR-GCC)
-├── simulator/
-│   └── tree_sim.c          # Cross-platform 3D simulator (C99 + Raylib)
+├─ src-helloworld/
+│   └── main.c
+├─ src-star-fade-in-out/
+│   └── main.c
+├── simulator/	            # Cross-platform 3D simulator (C99 + Raylib)
+│   ├── src-py
+│   ├── src-lnx
+│   ├── src-lnx-to_win11
+│   └── src-win11
 ├── LICENSE                 # Dual License (CC BY-NC-SA 4.0 & Commercial)
 └── README.md
 ```
