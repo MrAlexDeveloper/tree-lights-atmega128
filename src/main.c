@@ -1,6 +1,6 @@
 //
 // Project: ATmega128 51-LED Xmas Tree Lights
-// Author: Lekhtin / UncleAlexDev / AK
+// Author: Lekhtin / github:UncleAlexDev / AK
 // Copyright (c) 2026
 // Dual Licensed:
 // 1) Non-commercial use: Free under CC BY-NC-SA 4.0 (Attribution required).
@@ -8,16 +8,17 @@
 // Contact: avl.mail.post@gmail.com
 //
 
+#include <stdlib.h>
 
-// Non-blocking firmware for ATmega128 (51 LEDs on 51 IO lines)
-// Internal RC Oscillator 8 MHz (Low Fuse = 0xE4)
-// JTAG disabled (High Fuse = 0xD9), ATmega103 compatibility disabled (Ext Fuse = 0xFF)
+#ifndef __AVR_ATmega128__
+#define __AVR_ATmega128__
+#endif
 
 #define F_CPU 8000000UL
 
 #include <avr/io.h>
 #include <avr/interrupt.h>
-#include <stdlib.h>
+#include <util/delay.h>
 
 #define LEVELS 5
 #define LEDS_PER_LEVEL 10
@@ -31,24 +32,28 @@ typedef struct {
 } FastPin;
 
 // Pin mapping for 50 tree LEDs (5 levels x 10 LEDs)
-const FastPin led_map[ LEVELS ][ LEDS_PER_LEVEL ] = {
+static const FastPin led_map[ LEVELS ][ LEDS_PER_LEVEL ] = {
     // Level 0 (bottom): PA0..PA7, PB0..PB1
     { {P_A,0}, {P_A,1}, {P_A,2}, {P_A,3}, {P_A,4}, {P_A,5}, {P_A,6}, {P_A,7}, {P_B,0}, {P_B,1} },
+
     // Level 1: PB2..PB7, PC0..PC3
     { {P_B,2}, {P_B,3}, {P_B,4}, {P_B,5}, {P_B,6}, {P_B,7}, {P_C,0}, {P_C,1}, {P_C,2}, {P_C,3} },
+
     // Level 2: PC4..PC7, PD0..PD5
     { {P_C,4}, {P_C,5}, {P_C,6}, {P_C,7}, {P_D,0}, {P_D,1}, {P_D,2}, {P_D,3}, {P_D,4}, {P_D,5} },
+
     // Level 3: PD6..PD7, PE0..PE7
     { {P_D,6}, {P_D,7}, {P_E,0}, {P_E,1}, {P_E,2}, {P_E,3}, {P_E,4}, {P_E,5}, {P_E,6}, {P_E,7} },
+
     // Level 4 (top): PF0..PF7, PG0..PG1
     { {P_F,0}, {P_F,1}, {P_F,2}, {P_F,3}, {P_F,4}, {P_F,5}, {P_F,6}, {P_F,7}, {P_G,0}, {P_G,1} }
 };
 
 // Pin for the Red Star (51st LED): PG4
-const FastPin star_pin = {P_G, 4};
+static const FastPin star_pin = {.port_idx = P_G, .bit = 4};
 
 // Gamma correction LUT for main tree LEDs (input 0..31 -> output 0..64)
-const uint8_t gamma_tree[ 32 ] = {
+static const uint8_t gamma_tree[ 32 ] = {
      0,  1,  1,  1,  2,  2,  3,  4,
      5,  6,  7,  9, 10, 12, 14, 16,
     18, 20, 23, 25, 28, 31, 34, 38,
@@ -56,7 +61,7 @@ const uint8_t gamma_tree[ 32 ] = {
 };
 
 // Gamma correction LUT for the Red Star (softer low-end response)
-const uint8_t gamma_red[ 32 ] = {
+static const uint8_t gamma_red[ 32 ] = {
      0,  1,  1,  1,  1,  2,  2,  3,
      3,  4,  5,  6,  7,  9, 11, 13,
     15, 17, 20, 23, 26, 29, 32, 36,
@@ -64,7 +69,7 @@ const uint8_t gamma_red[ 32 ] = {
 };
 
 // Precomputed sine-like wave (0..30) for smooth Star breathing without float math
-const uint8_t breath_lut[ 32 ] = {
+static const uint8_t breath_lut[ 32 ] = {
     15, 18, 21, 24, 26, 28, 29, 30,
     30, 29, 28, 26, 24, 21, 18, 15,
     12,  9,  6,  4,  2,  1,  0,  0,
@@ -72,17 +77,17 @@ const uint8_t breath_lut[ 32 ] = {
 };
 
 // Logical brightness buffer (0..31)
-uint8_t tree[ LEVELS ][ LEDS_PER_LEVEL ] = {0};
-uint8_t star = 0;
+static uint8_t tree[ LEVELS ][ LEDS_PER_LEVEL ] = {0};
+static uint8_t star = 0;
 
 // Double buffer for PWM ISR: [2 buffers][64 steps][7 ports]
-volatile uint8_t pwm_buf[ 2 ][ PWM_LEVELS ][ 7 ] = {0};
-volatile uint8_t active_buf = 0;
+static volatile uint8_t pwm_buf[ 2 ][ PWM_LEVELS ][ 7 ] = {0};
+static volatile uint8_t active_buf = 0;
 
-// System millisecond counter (incremented every 1 ms by Timer1)
-volatile uint32_t sys_millis = 0;
+//---------------------------------------------------------
+static volatile uint32_t sys_millis = 0;
 
-// Non-blocking effect engine state
+//---------------------------------------------------------
 typedef struct {
     uint8_t current_effect;
     uint8_t auto_mode;
@@ -91,41 +96,11 @@ typedef struct {
     uint16_t step_delay_ms;
 } EffectEngine;
 
-// =========================================================================
-// 1. HARDWARE INIT & INTERRUPTS
-// =========================================================================
-
-void init_hardware(void) {
-    // Disable JTAG so PF4..PF7 work as standard GPIO
-    MCUCSR |= (1 << JTD);
-    MCUCSR |= (1 << JTD);
-
-    // Configure 51 LED pins as outputs (leave PG3, PG4 free as inputs with pull-ups for future buttons)
-    DDRA = 0xFF; DDRB = 0xFF; DDRC = 0xFF;
-    DDRD = 0xFF; DDRE = 0xFF; DDRF = 0xFF;
-    DDRG = 0x07; // PG0, PG1, PG2 outputs; PG3, PG4 inputs
-    PORTG = 0x18; // Enable internal pull-ups on PG3, PG4
-
-    // Timer0: Software PWM (CTC mode, prescaler 8 -> 1 tick = 1 us)
-    // Interrupt every 64 us -> PWM frequency = 1,000,000 / (64 * 64) = 244 Hz
-    TCCR0 = (1 << WGM01) | (1 << CS01);
-    OCR0 = 63;
-
-    // Timer1: 1 ms system tick (CTC mode, prescaler 64 -> 1 tick = 8 us)
-    // 125 ticks * 8 us = 1000 us = 1 ms
-    TCCR1B = (1 << WGM12) | (1 << CS11) | (1 << CS10);
-    OCR1A = 124;
-
-    // Enable Timer0 Compare and Timer1 Compare A interrupts
-    TIMSK |= (1 << OCIE0) | (1 << OCIE1A);
-
-    sei();
-}
-
+//---------------------------------------------------------
 // Fast 51-channel PWM Interrupt (~15 CPU cycles)
 ISR(TIMER0_COMP_vect) {
     static uint8_t tick = 0;
-    uint8_t buf = active_buf;
+    const uint8_t buf = active_buf;
 
     PORTA = pwm_buf[ buf ][ tick ][ P_A ];
     PORTB = pwm_buf[ buf ][ tick ][ P_B ];
@@ -140,13 +115,15 @@ ISR(TIMER0_COMP_vect) {
     if (tick >= PWM_LEVELS) tick = 0;
 }
 
+//---------------------------------------------------------
 // 1 ms non-blocking system clock
 ISR(TIMER1_COMPA_vect) {
     sys_millis++;
 }
 
+//---------------------------------------------------------
 // Thread-safe read of sys_millis
-uint32_t millis(void) {
+static uint32_t millis(void) {
     uint32_t m;
     uint8_t sreg = SREG;
     cli();
@@ -155,12 +132,42 @@ uint32_t millis(void) {
     return m;
 }
 
-// =========================================================================
-// 2. FAST DOUBLE-BUFFERED RENDERER
-// =========================================================================
+//---------------------------------------------------------
+static void init_hardware(void) {
+    // Disable JTAG so PF4..PF7 work as standard GPIO
+    MCUCSR |= (1 << JTD);
+    MCUCSR |= (1 << JTD);
 
-void render(void) {
-    uint8_t back_buf = active_buf ^ 1;
+    // Configure 51 LED pins as outputs (leave PG3, PG4 free as inputs with pull-ups for future buttons)
+    DDRA = 0xFF; DDRB = 0xFF; DDRC = 0xFF;
+    DDRD = 0xFF; DDRE = 0xFF; DDRF = 0xFF;
+    DDRG = 0x1F;
+
+    PORTA = 0x00; PORTB = 0x00; PORTC = 0x00;
+    PORTD = 0x00; PORTE = 0x00; PORTF = 0x00;
+    PORTG = 0x00;
+
+    // Timer0: Software PWM (CTC mode, prescaler 8 -> 1 tick = 1 us)
+    // Interrupt every 64 us -> PWM frequency = 1,000,000 / (64 * 64) = 244 Hz
+    //                                          8,000,000 / (64 * 64) = 1953 Hz
+    TCCR0 = (1 << WGM01) | (1 << CS01);
+    OCR0 = 63;
+
+    // Timer1: 1 ms system tick (CTC mode, prescaler 64 -> 1 tick = 8 us)
+    // 125 ticks * 8 us = 1000 us = 1 ms
+    TCCR1B = (1 << WGM12) | (1 << CS11) | (1 << CS10);
+    OCR1A = 124;
+
+    // Enable Timer0 Compare and Timer1 Compare A interrupts
+    TIMSK |= (1 << OCIE0) | (1 << OCIE1A);
+
+    sei();
+}
+
+//---------------------------------------------------------
+/// Fast double-buffered renderer
+static void render(void) {
+    const uint8_t back_buf = active_buf ^ 1;
     uint8_t pin_pwm[ 7 ][ 8 ] = {0};
     uint8_t current_masks[ 7 ] = {0};
 
@@ -170,9 +177,9 @@ void render(void) {
             uint8_t val = tree[ l ][ p ];
             if (val > 0) {
                 if (val > 31) val = 31;
-                uint8_t br = gamma_tree[ val ];
-                uint8_t p_idx = led_map[ l ][ p ].port_idx;
-                uint8_t bit = led_map[ l ][ p ].bit;
+                const uint8_t br = gamma_tree[ val ];
+                const uint8_t p_idx = led_map[ l ][ p ].port_idx;
+                const uint8_t bit = led_map[ l ][ p ].bit;
 
                 pin_pwm[ p_idx ][ bit ] = br;
                 current_masks[ p_idx ] |= (1 << bit);
@@ -182,8 +189,8 @@ void render(void) {
 
     // Map Red Star through gamma_red LUT
     if (star > 0) {
-        uint8_t s_val = (star > 31) ? 31 : star;
-        uint8_t s_br = gamma_red[ s_val ];
+        const uint8_t s_val = (star > 31) ? 31 : star;
+        const uint8_t s_br = gamma_red[ s_val ];
         pin_pwm[ star_pin.port_idx ][ star_pin.bit ] = s_br;
         current_masks[ star_pin.port_idx ] |= (1 << star_pin.bit);
     }
@@ -194,7 +201,7 @@ void render(void) {
             pwm_buf[ back_buf ][ t ][ port ] = current_masks[ port ];
         }
 
-        uint8_t next_t = t + 1;
+        const uint8_t next_t = t + 1;
         for (uint8_t port = 0; port < 7; port++) {
             if (current_masks[ port ] == 0) continue;
             for (uint8_t bit = 0; bit < 8; bit++) {
@@ -209,11 +216,9 @@ void render(void) {
     active_buf = back_buf;
 }
 
-// =========================================================================
-// 3. NON-BLOCKING EFFECT ENGINE (1:1 PORT FROM RAYLIB SIMULATOR)
-// =========================================================================
-
-void clear_all(void) {
+//---------------------------------------------------------
+/// Non-blocking effect engine (1:1 port from raylib simulator)
+static void clear_all(void) {
     for (uint8_t l = 0; l < LEVELS; l++) {
         for (uint8_t p = 0; p < LEDS_PER_LEVEL; p++) {
             tree[ l ][ p ] = 0;
@@ -222,7 +227,8 @@ void clear_all(void) {
     star = 0;
 }
 
-void fade_tree(uint8_t amount) {
+//---------------------------------------------------------
+static void fade_tree(const uint8_t amount) {
     for (uint8_t l = 0; l < LEVELS; l++) {
         for (uint8_t p = 0; p < LEDS_PER_LEVEL; p++) {
             if (tree[ l ][ p ] > amount) tree[ l ][ p ] -= amount;
@@ -231,30 +237,31 @@ void fade_tree(uint8_t amount) {
     }
 }
 
-void update_effects(EffectEngine *eng) {
-    uint32_t now = millis();
+//---------------------------------------------------------
+static void update_effects(EffectEngine *eng) {
+    const uint32_t now = millis();
     if ((now - eng->last_tick_ms) < eng->step_delay_ms) {
         return; // Not time for next frame yet
     }
     eng->last_tick_ms = now;
 
-    uint16_t s = eng->step;
+    const uint16_t s = eng->step;
     uint16_t max_steps = 100;
 
     switch (eng->current_effect) {
-        case 1: { // 1. Smooth Twinkle (Fireflies) + Breathing Red Star
+        case 1: { // Smooth Twinkle (Fireflies) + Breathing Red Star
             fade_tree(1);
             if ((s % 2) == 0) {
-                tree[ rand() % LEVELS ][ rand() % LEDS_PER_LEVEL ] = 31;
+                tree[ random() % LEVELS ][ random() % LEDS_PER_LEVEL ] = 31;
             }
             star = 1 + breath_lut[ (s >> 1) & 31 ];
             eng->step_delay_ms = 30;
             max_steps = 220;
             break;
         }
-        case 2: { // 2. Velvet Chessboard
-            uint8_t phase = (s / 32) % 2;
-            uint8_t br = (phase == 0) ? (s % 32) : (31 - (s % 32));
+        case 2: { // Velvet Chessboard
+            const uint8_t phase = (s / 32) % 2;
+            const uint8_t br = (phase == 0) ? (s % 32) : (31 - (s % 32));
             for (uint8_t l = 0; l < LEVELS; l++) {
                 for (uint8_t p = 0; p < LEDS_PER_LEVEL; p++) {
                     tree[ l ][ p ] = (((l + p) % 2) == 0) ? br : (31 - br);
@@ -265,9 +272,9 @@ void update_effects(EffectEngine *eng) {
             max_steps = 192;
             break;
         }
-        case 3: { // 3. Level Comets
+        case 3: { // Level Comets
             fade_tree(6);
-            uint8_t pos = s % LEDS_PER_LEVEL;
+            const uint8_t pos = s % LEDS_PER_LEVEL;
             for (uint8_t l = 0; l < LEVELS; l++) {
                 tree[ l ][ pos ] = 31;
             }
@@ -276,10 +283,10 @@ void update_effects(EffectEngine *eng) {
             max_steps = 80;
             break;
         }
-        case 4: { // 4. Counter-Rotating Waves
+        case 4: { // Counter-Rotating Waves
             fade_tree(7);
             for (uint8_t l = 0; l < LEVELS; l++) {
-                uint8_t pos = ((l % 2) == 0) ? (s % 10) : (9 - (s % 10));
+                const uint8_t pos = ((l % 2) == 0) ? (s % 10) : (9 - (s % 10));
                 tree[ l ][ pos ] = 31;
             }
             star = ((s % 4) < 2) ? 31 : 6;
@@ -287,7 +294,7 @@ void update_effects(EffectEngine *eng) {
             max_steps = 80;
             break;
         }
-        case 5: { // 5. Spiral Climb -> Star Climax
+        case 5: { // Spiral Climb -> Star Climax
             if (s < 50) {
                 fade_tree(4);
                 tree[ s / 10 ][ s % 10 ] = 31;
@@ -297,7 +304,7 @@ void update_effects(EffectEngine *eng) {
                 fade_tree(4);
                 eng->step_delay_ms = 38;
             } else if (s < 90) {
-                uint8_t b = (uint8_t)(s - 58);
+                const uint8_t b = (uint8_t)(s - 58);
                 star = b;
                 for (uint8_t l = 0; l < LEVELS; l++) {
                     for (uint8_t p = 0; p < LEDS_PER_LEVEL; p++) {
@@ -313,7 +320,7 @@ void update_effects(EffectEngine *eng) {
             max_steps = 110;
             break;
         }
-        case 6: { // 6. Waterfall / Snowfall
+        case 6: { // Waterfall / Snowfall
             for (uint8_t l = 0; l < LEVELS - 1; l++) {
                 for (uint8_t p = 0; p < LEDS_PER_LEVEL; p++) {
                     tree[ l ][ p ] = (tree[ l + 1 ][ p ] > 3) ? (tree[ l + 1 ][ p ] - 3) : 0;
@@ -323,16 +330,16 @@ void update_effects(EffectEngine *eng) {
                 tree[ 4 ][ p ] = (tree[ 4 ][ p ] > 10) ? (tree[ 4 ][ p ] - 10) : 0;
             }
             if ((s % 2) == 0) {
-                tree[ 4 ][ rand() % LEDS_PER_LEVEL ] = 31;
+                tree[ 4 ][ random() % LEDS_PER_LEVEL ] = 31;
             }
             star = 12 + (s % 18);
             eng->step_delay_ms = 75;
             max_steps = 80;
             break;
         }
-        case 7: { // 7. Vertical Radar
+        case 7: { // Vertical Radar
             fade_tree(6);
-            uint8_t col = s % LEDS_PER_LEVEL;
+            const uint8_t col = s % LEDS_PER_LEVEL;
             for (uint8_t l = 0; l < LEVELS; l++) {
                 tree[ l ][ col ] = 31;
             }
@@ -341,13 +348,13 @@ void update_effects(EffectEngine *eng) {
             max_steps = 80;
             break;
         }
-        case 8: { // 8. Bottom-Up Fill
-            uint16_t cell_idx = s / 5;
-            uint16_t drop_phase = s % 5;
+        case 8: { // Bottom-Up Fill
+            const uint16_t cell_idx = s / 5;
+            const uint16_t drop_phase = s % 5;
             if (cell_idx < 50) {
-                int8_t t_lvl = (int8_t)(cell_idx / 10);
-                uint8_t t_pos = (uint8_t)(cell_idx % 10);
-                int8_t drop_lvl = 4 - (int8_t)drop_phase;
+                const int8_t t_lvl = (int8_t)(cell_idx / 10);
+                const uint8_t t_pos = (uint8_t)(cell_idx % 10);
+                const int8_t drop_lvl = 4 - (int8_t)drop_phase;
                 if (drop_lvl >= t_lvl) {
                     if (drop_lvl < 4) tree[ drop_lvl + 1 ][ t_pos ] = 0;
                     tree[ drop_lvl ][ t_pos ] = 31;
@@ -355,13 +362,15 @@ void update_effects(EffectEngine *eng) {
                 star = (uint8_t)((cell_idx * 15) / 50);
                 eng->step_delay_ms = 22;
             } else {
-                uint16_t extra = s - 250;
+                const uint16_t extra = s - 250;
                 star = ((15 + extra) > 31) ? 31 : (uint8_t)(15 + extra);
                 eng->step_delay_ms = 30;
             }
             max_steps = 280;
             break;
         }
+        default:
+            break;;
     }
 
     // Update PWM double buffer after modifying tree/star
@@ -377,19 +386,17 @@ void update_effects(EffectEngine *eng) {
     }
 }
 
-// =========================================================================
-// 4. MAIN LOOP (COMPLETELY NON-BLOCKING)
-// =========================================================================
-
-int main(void) {
+//---------------------------------------------------------
+int main(void)
+{
     init_hardware();
 
     EffectEngine engine = {
         .current_effect = 1,
-        .auto_mode = 1,
-        .step = 0,
-        .last_tick_ms = 0,
-        .step_delay_ms = 30
+        .auto_mode      = 1,
+        .step           = 0,
+        .last_tick_ms   = 0,
+        .step_delay_ms  = 30
     };
 
     while (1) {
@@ -400,5 +407,6 @@ int main(void) {
         //    - polling buttons on PG3 / PG4
         //    - UART commands / telemetry
         //    - ADC light sensor / potentiometer
+
     }
 }
