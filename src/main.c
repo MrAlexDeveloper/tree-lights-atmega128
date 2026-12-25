@@ -33,20 +33,20 @@ typedef struct {
 
 // Pin mapping for 50 tree LEDs (5 levels x 10 LEDs)
 static const FastPin led_map[ LEVELS ][ LEDS_PER_LEVEL ] = {
-    // Level 0 (bottom): PA0..PA7, PB0..PB1
-    { {P_A,0}, {P_A,1}, {P_A,2}, {P_A,3}, {P_A,4}, {P_A,5}, {P_A,6}, {P_A,7}, {P_B,0}, {P_B,1} },
+    // Level 0 (bottom)
+    { {P_A,0}, {P_A,1}, {P_A,2}, {P_A,3}, {P_A,4}, {P_A,5}, {P_A,6}, {P_A,7}, {P_B,0}, {P_B,2} },
 
-    // Level 1: PB2..PB7, PC0..PC3
-    { {P_B,2}, {P_B,3}, {P_B,4}, {P_B,5}, {P_B,6}, {P_B,7}, {P_C,0}, {P_C,1}, {P_C,2}, {P_C,3} },
+    // Level 1
+    { {P_B,3}, {P_B,4}, {P_B,5}, {P_B,6}, {P_B,7}, {P_C,0}, {P_C,1}, {P_C,2}, {P_C,3}, {P_C,4} },
 
-    // Level 2: PC4..PC7, PD0..PD5
-    { {P_C,4}, {P_C,5}, {P_C,6}, {P_C,7}, {P_D,0}, {P_D,1}, {P_D,2}, {P_D,3}, {P_D,4}, {P_D,5} },
+    // Level 2
+    { {P_C,5}, {P_C,6}, {P_C,7}, {P_D,0}, {P_D,1}, {P_D,2}, {P_D,3}, {P_D,4}, {P_D,5}, {P_D,6} },
 
-    // Level 3: PD6..PD7, PE0..PE7
-    { {P_D,6}, {P_D,7}, {P_E,0}, {P_E,1}, {P_E,2}, {P_E,3}, {P_E,4}, {P_E,5}, {P_E,6}, {P_E,7} },
+    // Level 3
+    { {P_D,7}, {P_E,1}, {P_E,2}, {P_E,3}, {P_E,4}, {P_E,5}, {P_E,6}, {P_E,7}, {P_F,0}, {P_F,1},  },
 
-    // Level 4 (top): PF0..PF7, PG0..PG1
-    { {P_F,0}, {P_F,1}, {P_F,2}, {P_F,3}, {P_F,4}, {P_F,5}, {P_F,6}, {P_F,7}, {P_G,0}, {P_G,1} }
+    // Level 4
+    { {P_F,2}, {P_F,3}, {P_F,4}, {P_F,5}, {P_F,6}, {P_F,7}, {P_G,0}, {P_G,1}, {P_G,2}, {P_G,3} }
 };
 
 // Pin for the Red Star (51st LED): PG4
@@ -103,14 +103,12 @@ ISR(TIMER0_COMP_vect) {
     const uint8_t buf = active_buf;
 
     PORTA = pwm_buf[ buf ][ tick ][ P_A ];
-    PORTB = pwm_buf[ buf ][ tick ][ P_B ];
+    PORTB = (pwm_buf[ buf ][ tick ][ P_B ] & 0xFD) | 0x02; // PB1 (0x02) ignored
     PORTC = pwm_buf[ buf ][ tick ][ P_C ];
     PORTD = pwm_buf[ buf ][ tick ][ P_D ];
-    PORTE = pwm_buf[ buf ][ tick ][ P_E ];
+    PORTE = (pwm_buf[ buf ][ tick ][ P_E ] & 0xFE) | 0x01; // PE0 (0x01) ignored
     PORTF = pwm_buf[ buf ][ tick ][ P_F ];
-    // Preserve pull-ups on PG3, PG4 while updating PG0..PG2
-    PORTG = (pwm_buf[ buf ][ tick ][ P_G ] & 0x07) | 0x18;
-
+    PORTG = pwm_buf[ buf ][ tick ][ P_G ] & 0x1F;
     tick++;
     if (tick >= PWM_LEVELS) tick = 0;
 }
@@ -138,10 +136,14 @@ static void init_hardware(void) {
     MCUCSR |= (1 << JTD);
     MCUCSR |= (1 << JTD);
 
-    // Configure 51 LED pins as outputs (leave PG3, PG4 free as inputs with pull-ups for future buttons)
-    DDRA = 0xFF; DDRB = 0xFF; DDRC = 0xFF;
-    DDRD = 0xFF; DDRE = 0xFF; DDRF = 0xFF;
-    DDRG = 0x1F;
+    // Configure 51 LED pins as outputs
+    DDRA = 0xFF;
+    DDRB = 0xFD; // 0b11111101 — PB1 вход (reserved)
+    DDRC = 0xFF;
+    DDRD = 0xFF;
+    DDRE = 0xFE; // 0b11111110 — PE0 вход (reserved)
+    DDRF = 0xFF;
+    DDRG = 0x1F; // 0b00011111 — PG0..PG3 (ёлка) + PG4 (звезда)
 
     PORTA = 0x00; PORTB = 0x00; PORTC = 0x00;
     PORTD = 0x00; PORTE = 0x00; PORTF = 0x00;
