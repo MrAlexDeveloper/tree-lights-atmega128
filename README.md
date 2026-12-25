@@ -20,7 +20,7 @@ A bare-metal AVR C firmware for **ATmega128** driving a 51-LED mini Christmas tr
 ### Recommended Fuse Bits (8 MHz Internal RC, JTAG Disabled)
 To ensure glitch-free 244 Hz software PWM across all 51 channels and to free up `PF4`–`PF7` (JTAG pins), program the following fuses:
 - **Low Fuse:** `0xE4` (Internal 8 MHz RC oscillator)
-- **High Fuse:** `0xD9` (JTAG disabled)
+- **High Fuse:** `0x58` (JTAG disabled)
 - **Extended Fuse:** `0xFF` (ATmega103 compatibility disabled)
 
 ---
