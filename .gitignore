@@ -1,7 +1,8 @@
 *.o
 *.obj
 *.elf
-*.hex
+cmake-build-release/*.hex
+cmake-build-debug/*.hex
 *.eep
 *.bin
 *.lss
