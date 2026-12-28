@@ -59,9 +59,18 @@ endfunction()
 
 add_avr_script_targets(test_leds  test_leds)
 add_avr_script_targets(tree_lights  tree_lights)
-#add_avr_script_targets(rows  rows)
-#add_avr_script_targets(star  star)
-#add_avr_script_targets(hello hello)
+
+add_custom_target(pack_release
+    COMMAND "${SCRIPTS_DIR}/pack_release.${SCRIPT_EXT}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "Building firmware and packing local release ZIP..."
+)
+
+add_custom_target(publish_release
+    COMMAND "${SCRIPTS_DIR}/pack_release.${SCRIPT_EXT}" publish
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "Building, tagging and publishing release to GitHub..."
+)
 
 add_custom_target(clean_build
         COMMAND "${SCRIPTS_DIR}/clean.${SCRIPT_EXT}"
