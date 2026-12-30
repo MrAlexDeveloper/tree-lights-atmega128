@@ -1,7 +1,6 @@
 @echo off
 if exist build (
-    move build\tree-lights-atmega128-tests.hex .
-    move build\tree-lights-atmega128.hex .
+    echo rmdir /s /q build
     rmdir /s /q build
     echo Build directory cleaned.
 ) else (
